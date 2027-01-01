@@ -51,6 +51,9 @@
         "sort-packages": true
     },
     "extra": {
+        "branch-alias": {
+            "dev-master": "4.x-dev"
+        },
         "laravel": {
             "providers": [
                 "Kirschbaum\\PowerJoins\\PowerJoinsServiceProvider"
