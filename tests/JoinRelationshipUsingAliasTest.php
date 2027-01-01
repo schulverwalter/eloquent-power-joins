@@ -9,6 +9,7 @@ use Kirschbaum\PowerJoins\Tests\Models\Group;
 use Kirschbaum\PowerJoins\Tests\Models\Post;
 use Kirschbaum\PowerJoins\Tests\Models\User;
 use Kirschbaum\PowerJoins\Tests\Models\UserProfile;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class JoinRelationshipUsingAliasTest extends TestCase
 {
@@ -48,6 +49,25 @@ class JoinRelationshipUsingAliasTest extends TestCase
         $posts = Post::joinRelationshipUsingAlias('category.parent')->get();
 
         $this->assertCount(1, $posts);
+    }
+
+    /**
+     * @test
+     */
+    public function test_joining_has_many_to_the_same_table_using_aliases()
+    {
+        $category = factory(Category::class)->state('with:parent')->create();
+
+        $query = Category::joinRelationship('children', function (PowerJoinClause $join) {
+            $join->as('child');
+        });
+
+        $this->assertQueryContains(
+            'inner join "categories" as "child" on "child"."parent_id" = "categories"."id"',
+            $query->toSql()
+        );
+        $this->assertEquals([$category->parent_id], $query->pluck('categories.id')->all());
+        $this->assertEquals([$category->parent_id], Category::joinRelationshipUsingAlias('children')->pluck('categories.id')->all());
     }
 
     /**
@@ -248,6 +268,9 @@ class JoinRelationshipUsingAliasTest extends TestCase
         $query = User::joinRelationship('groups', $alias)->joinRelationship('groups.posts', $alias);
         $sql = $query->toSql();
         $this->assertQueryContains('inner join "posts" as "post_alias" on "post_alias"."id" = "post_groups_alias"."post_id"', $sql);
+        $this->assertQueryContains('"post_groups_alias"."group_id" = "groups_alias"."id"', $sql);
+        $this->assertQueryContains('join "group_members"', $sql, times: 1);
+        $this->assertCount(0, $query->get());
     }
 
     /** @test */
@@ -395,5 +418,60 @@ class JoinRelationshipUsingAliasTest extends TestCase
         // The ON condition must reference the alias, not the original table name
         $this->assertQueryContains('imageable_id = posts_alias.id', $query);
         $this->assertStringNotContainsString('imageable_id = posts.id', $query);
+    }
+
+    public static function aliasFormats(): array
+    {
+        $as = fn (string $alias) => fn ($join) => $join->as($alias);
+
+        return [
+            'only the related table' => [Group::class, 'posts', ['posts' => $as('p')], 'p.id'],
+            'only the pivot table' => [Group::class, 'posts', ['post_groups' => $as('pg')], 'pg.post_id'],
+            'only the pivot table of a nested relationship' => [Group::class, 'posts.comments', ['posts' => ['post_groups' => $as('pg')]], 'pg.post_id'],
+            'both tables' => [Group::class, 'posts', ['posts' => ['post_groups' => $as('pg'), 'posts' => $as('p')]], 'p.id'],
+            'only the intermediate table' => [User::class, 'commentsThroughPosts', $as('p'), 'p.id'],
+            'string for the intermediate table' => [User::class, 'commentsThroughPosts', 'p', 'p.id'],
+            'only the far table' => [User::class, 'commentsThroughPosts', ['comments' => $as('c')], 'c.post_id'],
+            'string in an array' => [User::class, 'posts', ['posts' => 'p'], 'p.id'],
+            'string for a table' => [Group::class, 'posts', ['posts' => 'p', 'post_groups' => 'pg'], 'p.id'],
+            'string in a nested array' => [User::class, 'posts.comments', ['posts' => 'p', 'comments' => 'count'], 'count.post_id'],
+            'name of a function' => [User::class, 'posts', 'count', 'count.id'],
+        ];
+    }
+
+    /** @test */
+    #[DataProvider('aliasFormats')]
+    public function test_alias_formats(string $model, string $relationship, callable|array|string $alias, string $column)
+    {
+        $post = factory(Comment::class)->create()->post;
+        $group = factory(Group::class)->create();
+        $group->posts()->attach($post);
+
+        $this->assertEquals([$post->id], $model::joinRelationship($relationship, $alias)->pluck($column)->all());
+        $this->assertCount(1, $model::joinRelationshipUsingAlias($relationship, $alias)->get());
+
+        $this->assertCount(1, $model::powerJoinHas($relationship, callback: $alias)->where($column, $post->id)->get());
+    }
+
+    /** @test */
+    public function test_has_one_through_using_an_alias()
+    {
+        $comment = factory(Comment::class)->create();
+        $query = Comment::joinRelationshipUsingAlias('postCategory')->joinRelationshipUsingAlias('postCategory');
+
+        $this->assertEquals([$comment->id], $query->get()->modelKeys());
+    }
+
+    /** @test */
+    public function test_joining_a_many_to_many_relationship_again_in_a_nested_path()
+    {
+        $post = factory(Comment::class)->create()->post;
+        $group = factory(Group::class)->create();
+        $group->posts()->attach($post);
+
+        $query = Group::joinRelationship('posts')->joinRelationship('posts.comments');
+
+        $this->assertQueryContains('join "post_groups"', $query->toSql(), times: 1);
+        $this->assertEquals([$group->id], $query->get()->modelKeys());
     }
 }

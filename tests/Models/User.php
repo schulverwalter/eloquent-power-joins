@@ -92,6 +92,24 @@ class User extends Model
         return $this->hasManyDeepFromRelations($this->posts(), (new Post())->groups());
     }
 
+    /**
+     * Deep relationship with conditions on an intermediate table and on the related one.
+     */
+    public function approvedCommentsThroughPublishedPostsDeep(): HasManyDeep
+    {
+        return $this->commentsThroughPostsDeep()
+            ->where('posts.published', true)
+            ->where('comments.approved', true);
+    }
+
+    /**
+     * Deep relationship ending in a polymorphic one: users -> posts -> images.
+     */
+    public function imagesThroughPostsDeep(): HasManyDeep
+    {
+        return $this->hasManyDeepFromRelations($this->posts(), (new Post())->images());
+    }
+
     public function images(): MorphMany
     {
         return $this->morphMany(Image::class, 'imageable');
