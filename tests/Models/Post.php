@@ -73,6 +73,11 @@ class Post extends Model
         return $this->morphToMany(Tag::class, 'taggable');
     }
 
+    public function tagsByName(): MorphToMany
+    {
+        return $this->morphToMany(Tag::class, 'taggable', relatedPivotKey: 'tag_name', relatedKey: 'name');
+    }
+
     public function category(): BelongsTo
     {
         return $this->belongsTo(Category::class);
